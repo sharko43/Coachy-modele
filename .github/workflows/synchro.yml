@@ -1,0 +1,80 @@
+# Synchro : recupere les scripts a jour (depot public sharko43/Coachy-moteur), les lance (1 -> 7)
+# puis commite les JSON (calcul/, base/) lus par la page https://coach-3qq.pages.dev
+# Lancement : bouton de synchro de la page (ou Actions -> Synchro -> Run workflow), et chaque matin vers 10 h (Paris).
+# Secret necessaire : GARMIN_CLE_API (cle Personal API de Garmin Connect).
+name: Synchro
+on:
+  workflow_dispatch:
+  schedule:
+    # Cron en UTC : 8 h 17 UTC = 10 h 17 l'ete, 9 h 17 UTC = 10 h 17 l'hiver, 10 h 47 UTC = essai de secours.
+    - cron: "17 8 * * *"
+    - cron: "17 9 * * *"
+    - cron: "47 10 * * *"
+
+concurrency:
+  group: synchro
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  synchro:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Europe/Paris
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 50   # pour retrouver les synchros du jour dans l'historique
+
+      - name: Heure
+        id: heure
+        run: |
+          h=$(date +%H)
+          deja=$(git log --since="$(date +%Y-%m-%d) 10:00" --grep="^Synchro " --format=%s | head -1)
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "lancer=oui" >> "$GITHUB_OUTPUT"
+          elif [ "$h" -lt 10 ] || [ "$h" -gt 12 ]; then
+            echo "lancer=non" >> "$GITHUB_OUTPUT"
+            echo "Cron hors 10 h - 12 h 59 a Paris ($h h) : rien a faire"
+          elif [ -n "$deja" ]; then
+            echo "lancer=non" >> "$GITHUB_OUTPUT"
+            echo "Deja fait aujourd'hui depuis 10 h ($deja) : rien a faire"
+          else
+            echo "lancer=oui" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scripts a jour (moteur)
+        if: steps.heure.outputs.lancer == 'oui'
+        uses: actions/checkout@v5
+        with:
+          repository: sharko43/Coachy-moteur
+          path: .moteur
+
+      - uses: actions/setup-python@v6
+        if: steps.heure.outputs.lancer == 'oui'
+        with:
+          python-version: "3.12"
+
+      - name: Scripts 1 -> 7
+        if: steps.heure.outputs.lancer == 'oui'
+        env:
+          GARMIN_CLE_API: ${{ secrets.GARMIN_CLE_API }}
+        run: |
+          cp .moteur/*.py .moteur/synchro.sh .
+          bash synchro.sh
+
+      - name: Commit des JSON
+        if: steps.heure.outputs.lancer == 'oui'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add calcul/ base/
+          if git diff --cached --quiet; then
+            echo "Aucun changement"
+          else
+            git commit -m "Synchro $(date +'%Y-%m-%d %H:%M')"
+            git pull --rebase
+            git push
+          fi

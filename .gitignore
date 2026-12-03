@@ -1,0 +1,6 @@
+# copies des scripts du moteur, faites a chaque synchro (jamais commitees)
+/.moteur/
+/[1-7]_*.py
+/synchro.sh
+/donnees_brutes/
+__pycache__/
